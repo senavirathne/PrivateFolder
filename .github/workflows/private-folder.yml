@@ -383,7 +383,7 @@ jobs:
           func setup(installation: InstallationIdentity, replacing previous: Data?) {
               NSApp.activate(ignoringOtherApps: true)
               let welcome = NSAlert()
-              welcome.messageText = "Welcome"
+              welcome.messageText = "Welcome to Private Folder"
               welcome.informativeText = "Choose an existing hidden folder or create a new folder. Its location will be encrypted using Touch ID-protected hardware keys. Your files themselves will not be encrypted.\n\nTurning off Recent Items stops Finder and other apps from listing recently opened folders and files on this Mac. You can turn it back on in System Settings."
               welcome.showsSuppressionButton = true
               welcome.suppressionButton?.title = "Turn off Recent Items on this Mac"

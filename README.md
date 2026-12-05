@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hero.svg" alt="Your hidden folder, just a fingerprint away" width="100%" />
+  <img src="assets/hero.svg" alt="Private Folder: your hidden folder, just a fingerprint away" width="100%" />
 </p>
 
 <h3 align="center">Less clutter. One touch. Straight to your files.</h3>
@@ -20,7 +20,7 @@
 ## How it works
 
 <p align="center">
-  <img src="assets/how-it-works.svg" alt="Step 1: double-click the app. Step 2: verify it's you with Touch ID. Step 3: your hidden folder opens in Finder." width="100%" />
+  <img src="assets/how-it-works.svg" alt="Step 1: double-click Private Folder. Step 2: touch the Touch ID sensor. Step 3: your hidden folder opens in Finder." width="100%" />
 </p>
 
 No passwords to remember and no new app to learn. Your files open in Finder like any other folder. Close the window when you're done, and they're out of sight again.

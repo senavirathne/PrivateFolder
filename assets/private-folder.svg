@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 105" role="img" aria-label="Blue folder with a white fingerprint">
+  <defs>
+    <linearGradient id="folderBlue" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#80D9FF"/>
+      <stop offset="100%" stop-color="#2095ED"/>
+    </linearGradient>
+  </defs>
+  <path d="M6 19 Q6 10 15 10 H44 L57 24 H105 Q114 24 114 33 V89 Q114 98 105 98 H15 Q6 98 6 89Z" fill="#168BD7"/>
+  <rect x="6" y="30" width="108" height="68" rx="9" fill="url(#folderBlue)"/>
+  <g fill="none" stroke="white" stroke-width="2.7" stroke-linecap="round">
+    <path d="M43 65 V61 C43 39 78 39 78 61 V70"/>
+    <path d="M38 59 C38 31 84 31 84 59 V66"/>
+    <path d="M49 78 V61 C49 46 72 46 72 61 V77"/>
+    <path d="M55 83 V61 C55 53 66 53 66 61 V73 Q66 82 72 87"/>
+    <path d="M60 61 V76 Q60 86 65 90"/>
+    <path d="M43 71 V77"/>
+    <path d="M78 76 L80 81"/>
+  </g>
+</svg>

@@ -1,0 +1,668 @@
+name: Build Private Folder
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/private-folder.yml'
+      - 'LICENSE'
+      - 'assets/**'
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 builds the app that is uploaded; macos-latest also runs the checks
+        # on the newest macOS, where the Recent Items switch takes effect.
+        os: [macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Build universal macOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP='Private Folder.app'
+          mkdir -p "$APP/Contents/MacOS"
+          cat > RecentItems.swift <<'SWIFT'
+          import CoreServices
+          import Foundation
+          
+          // System Settings' "Recent documents, applications, and servers" sizes these lists.
+          // Finder's Go > Recent Folders and apps' Open Recent menus follow the same limit.
+          // The LSSharedFileList API is deprecated: macOS 26 applies it, earlier versions ignore it.
+          private let recentItemsLists: [CFString] = [
+              kLSSharedFileListRecentDocumentItems.takeUnretainedValue(),
+              kLSSharedFileListRecentApplicationItems.takeUnretainedValue(),
+              kLSSharedFileListRecentServerItems.takeUnretainedValue(),
+          ]
+          
+          /// The limit of each recent-items list, or nil where macOS does not report one.
+          func recentItemsLimits() -> [Int?] {
+              let property = kLSSharedFileListRecentItemsMaxAmount.takeUnretainedValue()
+              return recentItemsLists.map { type in
+                  guard let list = LSSharedFileListCreate(nil, type, nil)?.takeRetainedValue() else { return nil }
+                  return (LSSharedFileListCopyProperty(list, property)?.takeRetainedValue() as? NSNumber)?.intValue
+              }
+          }
+          
+          /// Sets every recent-items list to `limit` (0 is "None") and reports whether macOS applied it.
+          func setRecentItemsLimit(_ limit: Int) -> Bool {
+              let property = kLSSharedFileListRecentItemsMaxAmount.takeUnretainedValue()
+              for type in recentItemsLists {
+                  guard let list = LSSharedFileListCreate(nil, type, nil)?.takeRetainedValue(),
+                        LSSharedFileListSetProperty(list, property, limit as CFNumber) == OSStatus(noErr) else {
+                      return false
+                  }
+              }
+              return recentItemsLimits().allSatisfy { $0 == limit }
+          }
+          SWIFT
+          mkdir -p RecentItemsCheck
+          cat > RecentItemsCheck/main.swift <<'SWIFT'
+          import AppKit
+          
+          // Exercises RecentItems.swift on the build machine:
+          //   limits     print each recent-items list's limit
+          //   set N      call setRecentItemsLimit(N); exit 1 if macOS did not apply it
+          //   documents  print the Open Recent limit a fresh app process sees
+          let arguments = Array(CommandLine.arguments.dropFirst())
+          switch arguments.first {
+          case "limits":
+              print(recentItemsLimits().map { $0.map(String.init) ?? "none" }.joined(separator: " "))
+          case "set":
+              guard arguments.count == 2, let limit = Int(arguments[1]) else { exit(2) }
+              exit(setRecentItemsLimit(limit) ? 0 : 1)
+          case "documents":
+              print(NSDocumentController.shared.maximumRecentDocumentCount)
+          default:
+              exit(2)
+          }
+          SWIFT
+          cat > Messages.swift <<'SWIFT'
+          // What someone else can see once the app is set up. Anyone can open the app, so
+          // nothing here names it, and messages shown before Touch ID succeeds give instructions
+          // only: they never mention folders, files or locations.
+          struct Message {
+              let title: String
+              var details = ""
+          }
+          
+          enum Messages {
+              /// The only text in the Touch ID window.
+              static let verifyTitle = "Verify it's you"
+              static let freshCopy = "To make a fresh copy, duplicate this app in Finder (File > Duplicate)."
+          
+              static let noSecurityHardware = Message(title: "This Mac doesn't have the security hardware this app needs.")
+              static let unreadableSettings = Message(title: "This app can't read its settings.",
+                                                      details: "Download this app again and set it up.")
+              static let fingerprintsChanged = Message(
+                  title: "Fingerprints on this Mac have changed.",
+                  details: "If you didn't change them, check System Settings > Touch ID & Password. To keep using this app, replace it with a fresh copy and set it up again. " + freshCopy)
+              static let touchIDFailed = Message(
+                  title: "Touch ID didn't work.",
+                  details: "Try again. If Touch ID is locked, lock then unlock your Mac with your password first. If this keeps happening, replace this app with a fresh copy and set it up again. " + freshCopy)
+          
+              // Shown only after Touch ID succeeds.
+              static let locationMissing = Message(
+                  title: "The saved location can't be found.",
+                  details: "If you moved or renamed it, put it back and try again. Otherwise, replace this app with a fresh copy and set it up again. " + freshCopy)
+              static let locationUnavailable = Message(title: "The saved location couldn't be opened.", details: "Try again.")
+          
+              static let beforeTouchID = [noSecurityHardware, unreadableSettings, fingerprintsChanged, touchIDFailed]
+              static let afterTouchID = [locationMissing, locationUnavailable]
+          }
+          SWIFT
+          mkdir -p MessagesCheck
+          cat > MessagesCheck/main.swift <<'SWIFT'
+          import Foundation
+          
+          // Checks Messages.swift: nothing names the app, and nothing shown before
+          // Touch ID succeeds mentions folders, locations or hiding.
+          func texts(_ messages: [Message]) -> [String] {
+              messages.map { $0.title + " " + $0.details }
+          }
+          let beforeTouchID = [Messages.verifyTitle] + texts(Messages.beforeTouchID)
+          var failed = false
+          for text in beforeTouchID + texts(Messages.afterTouchID) where text.lowercased().contains("private folder") {
+              print("Names the app: \(text)")
+              failed = true
+          }
+          for text in beforeTouchID {
+              for word in ["folder", "location", "hidden"] where text.lowercased().contains(word) {
+                  print("Mentions \"\(word)\" before Touch ID: \(text)")
+                  failed = true
+              }
+          }
+          exit(failed ? 1 : 0)
+          SWIFT
+          cat > main.swift <<'SWIFT'
+          import AppKit
+          import CryptoKit
+          import LocalAuthentication
+          import LocalAuthenticationEmbeddedUI
+          import Security
+          import Darwin
+          
+          let app = NSApplication.shared
+          app.setActivationPolicy(.accessory)
+          
+          let fm = FileManager.default
+          let appID = Bundle.main.bundleIdentifier ?? "local.privatefolder.touchid"
+          // Custom metadata on the outer .app directory; never modify signed Contents.
+          let bundleURL = Bundle.main.bundleURL
+          let configurationAttribute = appID + ".configuration"
+          let maximumConfigurationSize = 65536
+          let keyInfo = Data("PrivateFolder.folder-location.v1".utf8)
+          
+          struct Envelope: Codable {
+              let version: Int
+              let sealedKey: Data
+              let ephemeralPublicKey: Data
+              let salt: Data
+              let ciphertext: Data
+          }
+          
+          // Filesystem identity, not a personal folder path. An ordinary fresh copy has
+          // different file IDs even when the bundle name and executable bytes are identical.
+          struct FileIdentity: Codable, Equatable {
+              let volume: String
+              let fileID: UInt64
+              let created: Date
+          
+              init(_ url: URL) throws {
+                  let attributes = try fm.attributesOfItem(atPath: url.path)
+                  guard let inode = attributes[.systemFileNumber] as? NSNumber,
+                        let device = attributes[.systemNumber] as? NSNumber,
+                        let created = attributes[.creationDate] as? Date else {
+                      throw FolderError.installationIdentity
+                  }
+                  let uuid = try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+                  self.volume = uuid ?? "device:" + device.stringValue
+                  self.fileID = inode.uint64Value
+                  self.created = created
+              }
+          }
+          
+          struct InstallationIdentity: Codable, Equatable {
+              let bundle: FileIdentity
+              let executable: FileIdentity
+          
+              init() throws {
+                  guard let executableURL = Bundle.main.executableURL else {
+                      throw FolderError.installationIdentity
+                  }
+                  bundle = try FileIdentity(Bundle.main.bundleURL)
+                  executable = try FileIdentity(executableURL)
+              }
+          }
+          
+          struct SavedConfiguration: Codable {
+              let installation: InstallationIdentity
+              let envelope: Envelope
+              /// Touch ID's marker for the fingerprints enrolled at setup, if macOS reported one.
+              let fingerprintState: Data?
+          }
+          
+          enum FolderError: Error {
+              case accessControl, randomBytes, badEnvelope, badPath, installationIdentity, configurationChanged, configurationSize
+          }
+          
+          func fail(_ message: Message) -> Never {
+              NSApp.activate(ignoringOtherApps: true)
+              let alert = NSAlert()
+              // The message is the title, so no alert names the app.
+              alert.messageText = message.title
+              alert.informativeText = message.details
+              alert.runModal()
+              exit(1)
+          }
+          
+          func biometricContext(reason: String) -> LAContext {
+              let context = LAContext()
+              context.localizedFallbackTitle = ""
+              context.localizedReason = reason
+              context.touchIDAuthenticationAllowableReuseDuration = 0
+              var error: NSError?
+              guard SecureEnclave.isAvailable else {
+                  fail(Messages.noSecurityHardware)
+              }
+              guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error),
+                    context.biometryType == .touchID else {
+                  fail(Message(title: error?.localizedDescription ?? "Touch ID is unavailable."))
+              }
+              return context
+          }
+          
+          func deriveKey(_ shared: SharedSecret, salt: Data) -> SymmetricKey {
+              shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt,
+                                            sharedInfo: keyInfo, outputByteCount: 32)
+          }
+          
+          func randomSalt() throws -> Data {
+              var bytes = [UInt8](repeating: 0, count: 32)
+              let status = bytes.withUnsafeMutableBytes {
+                  SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!)
+              }
+              guard status == errSecSuccess else { throw FolderError.randomBytes }
+              return Data(bytes)
+          }
+          
+          // Only the fingerprints enrolled when the key is created can use it.
+          func folderKeyAccess() throws -> SecAccessControl {
+              guard let access = SecAccessControlCreateWithFlags(
+                  nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                  [.privateKeyUsage, .biometryCurrentSet], nil
+              ) else { throw FolderError.accessControl }
+              return access
+          }
+          
+          func encryptPath(_ path: String, context: LAContext) throws -> Envelope {
+              let access = try folderKeyAccess()
+          
+              // The private key stays hardware-bound; its representation is an opaque sealed blob.
+              let enclaveKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(
+                  accessControl: access, authenticationContext: context
+              )
+              // The temporary software key is never persisted.
+              let ephemeral = P256.KeyAgreement.PrivateKey()
+              let shared = try ephemeral.sharedSecretFromKeyAgreement(with: enclaveKey.publicKey)
+              let salt = try randomSalt()
+              let key = deriveKey(shared, salt: salt)
+              let box = try AES.GCM.seal(Data(path.utf8), using: key, authenticating: keyInfo)
+              guard let combined = box.combined else { throw FolderError.badEnvelope }
+              return Envelope(version: 1, sealedKey: enclaveKey.dataRepresentation,
+                              ephemeralPublicKey: ephemeral.publicKey.x963Representation,
+                              salt: salt, ciphertext: combined)
+          }
+          
+          func decryptPath(_ envelope: Envelope, context: LAContext) throws -> String {
+              guard envelope.version == 1, envelope.salt.count == 32 else {
+                  throw FolderError.badEnvelope
+              }
+              let enclaveKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(
+                  dataRepresentation: envelope.sealedKey, authenticationContext: context
+              )
+              let peer = try P256.KeyAgreement.PublicKey(x963Representation: envelope.ephemeralPublicKey)
+              // This operation is protected by the Secure Enclave biometric access control.
+              let shared = try enclaveKey.sharedSecretFromKeyAgreement(with: peer)
+              let key = deriveKey(shared, salt: envelope.salt)
+              let box = try AES.GCM.SealedBox(combined: envelope.ciphertext)
+              let data = try AES.GCM.open(box, using: key, authenticating: keyInfo)
+              guard let path = String(data: data, encoding: .utf8),
+                    path.hasPrefix("/"), !path.contains("\0") else { throw FolderError.badPath }
+              return path
+          }
+          
+          // ENOATTR alone means first launch. A read/permission failure must not
+          // masquerade as a missing configuration.
+          func loadConfigurationData() throws -> Data? {
+              let size = Darwin.getxattr(bundleURL.path, configurationAttribute, nil, 0, 0, XATTR_NOFOLLOW)
+              if size < 0 {
+                  let code = errno
+                  if code == ENOATTR { return nil }
+                  throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+              }
+              guard size > 0, size <= maximumConfigurationSize else {
+                  throw FolderError.configurationSize
+              }
+              var data = Data(count: size)
+              let count = data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+                  Darwin.getxattr(bundleURL.path, configurationAttribute, buffer.baseAddress,
+                                  buffer.count, 0, XATTR_NOFOLLOW)
+              }
+              guard count >= 0 else {
+                  throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+              }
+              guard count == size else { throw FolderError.configurationChanged }
+              return data
+          }
+          
+          func saveConfiguration(_ configuration: SavedConfiguration, replacing expected: Data?) throws {
+              let data = try JSONEncoder().encode(configuration)
+              guard data.count <= maximumConfigurationSize else { throw FolderError.configurationSize }
+              // Reject changes noticed during setup; create-only also protects first-time
+              // saves from racing. Replace-only is not a compare-and-swap operation.
+              guard try loadConfigurationData() == expected else { throw FolderError.configurationChanged }
+              let options = XATTR_NOFOLLOW | (expected == nil ? XATTR_CREATE : XATTR_REPLACE)
+              let result = data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+                  Darwin.setxattr(bundleURL.path, configurationAttribute, buffer.baseAddress,
+                                  buffer.count, 0, options)
+              }
+              guard result == 0 else {
+                  throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+              }
+              guard try loadConfigurationData() == data else { throw FolderError.configurationChanged }
+          }
+          
+          func openFolder(_ url: URL) -> Never {
+              var isDirectory: ObjCBool = false
+              guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                  fail(Messages.locationMissing)
+              }
+              guard NSWorkspace.shared.open(url) else {
+                  fail(Messages.locationUnavailable)
+              }
+              exit(0)
+          }
+          
+          func pickDirectory(title: String, prompt: String) -> URL? {
+              let panel = NSOpenPanel()
+              panel.title = title
+              panel.prompt = prompt
+              panel.canChooseDirectories = true
+              panel.canChooseFiles = false
+              panel.allowsMultipleSelection = false
+              panel.canCreateDirectories = true
+              panel.showsHiddenFiles = true
+              panel.directoryURL = fm.homeDirectoryForCurrentUser
+              return panel.runModal() == .OK ? panel.url?.standardizedFileURL : nil
+          }
+          
+          func turnOffRecentItems() {
+              guard !setRecentItemsLimit(0) else { return }
+              NSApp.activate(ignoringOtherApps: true)
+              let alert = NSAlert()
+              alert.messageText = "Turn off Recent Items"
+              alert.informativeText = "This version of macOS doesn't let Private Folder change this setting. In System Settings, search for “Recent” and set “Recent documents, applications, and servers” to None."
+              alert.addButton(withTitle: "Open System Settings")
+              alert.addButton(withTitle: "Not Now")
+              if alert.runModal() == .alertFirstButtonReturn,
+                 let settings = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
+                  NSWorkspace.shared.open(settings)
+              }
+          }
+          
+          func validHiddenName(_ name: String) -> Bool {
+              name.hasPrefix(".") && name.count > 1 && name != ".." &&
+                  !name.contains("/") && !name.contains(":") && !name.contains("\0")
+          }
+          
+          func setup(installation: InstallationIdentity, replacing previous: Data?) {
+              NSApp.activate(ignoringOtherApps: true)
+              let welcome = NSAlert()
+              welcome.messageText = "Welcome"
+              welcome.informativeText = "Choose an existing hidden folder or create a new folder. Its location will be encrypted using Touch ID-protected hardware keys. Your files themselves will not be encrypted.\n\nTurning off Recent Items stops Finder and other apps from listing recently opened folders and files on this Mac. You can turn it back on in System Settings."
+              welcome.showsSuppressionButton = true
+              welcome.suppressionButton?.title = "Turn off Recent Items on this Mac"
+              welcome.suppressionButton?.state = .on
+              welcome.addButton(withTitle: "Choose Existing Folder")
+              welcome.addButton(withTitle: "Create New Folder")
+              welcome.addButton(withTitle: "Cancel")
+              let folder: URL
+              let createNew: Bool
+              switch welcome.runModal() {
+              case .alertFirstButtonReturn:
+                  guard let chosen = pickDirectory(title: "Choose a hidden folder", prompt: "Choose Folder") else { exit(0) }
+                  guard validHiddenName(chosen.lastPathComponent) else {
+                      fail(Message(title: "Choose an existing folder whose name begins with a dot."))
+                  }
+                  folder = chosen
+                  createNew = false
+              case .alertSecondButtonReturn:
+                  guard let parent = pickDirectory(title: "Choose where to create your hidden folder", prompt: "Choose Location") else { exit(0) }
+                  let naming = NSAlert()
+                  naming.messageText = "Name your hidden folder"
+                  naming.informativeText = "Keep the randomly generated name or enter a name beginning with a dot. Remember its location for recovery."
+                  let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+                  field.stringValue = "." + UUID().uuidString.lowercased()
+                  naming.accessoryView = field
+                  naming.addButton(withTitle: "Continue")
+                  naming.addButton(withTitle: "Cancel")
+                  guard naming.runModal() == .alertFirstButtonReturn else { exit(0) }
+                  guard validHiddenName(field.stringValue) else { fail(Message(title: "Enter a valid hidden folder name beginning with a dot.")) }
+                  folder = parent.appendingPathComponent(field.stringValue, isDirectory: true)
+                  createNew = true
+              default:
+                  exit(0)
+              }
+              let turnOffHistory = welcome.suppressionButton?.state == .on
+          
+              let context = biometricContext(reason: "save your settings")
+              context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                     localizedReason: "save your settings") { success, _ in
+                  guard success else { DispatchQueue.main.async { exit(0) }; return }
+                  let fingerprintState = context.evaluatedPolicyDomainState
+                  DispatchQueue.global(qos: .userInitiated).async {
+                      do {
+                          let envelope = try encryptPath(folder.path, context: context)
+                          // Verify the hardware-protected key can actually decrypt before persisting.
+                          // macOS may request authentication again during this first-time setup.
+                          guard try decryptPath(envelope, context: context) == folder.path else {
+                              throw FolderError.badEnvelope
+                          }
+                          if createNew {
+                              try fm.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                     attributes: [.posixPermissions: 0o700])
+                          } else {
+                              var isDirectory: ObjCBool = false
+                              guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory),
+                                    isDirectory.boolValue else { throw FolderError.badPath }
+                          }
+                          let configuration = SavedConfiguration(installation: installation, envelope: envelope,
+                                                                fingerprintState: fingerprintState)
+                          try saveConfiguration(configuration, replacing: previous)
+                          DispatchQueue.main.async {
+                              // Before opening, so the folder never enters the recent lists.
+                              if turnOffHistory { turnOffRecentItems() }
+                              openFolder(folder)
+                          }
+                      } catch {
+                          DispatchQueue.main.async {
+                              fail(Message(title: "Setup couldn't finish.",
+                                   details: "Make sure this app is in your Applications folder and Touch ID is working, then try again."))
+                          }
+                      }
+                  }
+              }
+          }
+          
+          // Touch ID inside the app's own window, so no system alert names the app.
+          func verifyWindow(context: LAContext) -> NSWindow {
+              let sensor = LAAuthenticationView(context: context, controlSize: .large)
+              let title = NSTextField(labelWithString: Messages.verifyTitle)
+              title.font = .boldSystemFont(ofSize: 15)
+              let cancel = NSButton(title: "Cancel", target: NSApp, action: #selector(NSApplication.terminate(_:)))
+              cancel.keyEquivalent = "\u{1b}"
+              let stack = NSStackView(views: [sensor, title, cancel])
+              stack.orientation = .vertical
+              stack.alignment = .centerX
+              stack.spacing = 16
+              stack.edgeInsets = NSEdgeInsets(top: 36, left: 48, bottom: 24, right: 48)
+              let window = NSWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView],
+                                    backing: .buffered, defer: false)
+              window.titleVisibility = .hidden
+              window.titlebarAppearsTransparent = true
+              for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                  window.standardWindowButton(button)?.isHidden = true
+              }
+              window.level = .floating
+              window.contentView = stack
+              window.setContentSize(stack.fittingSize)
+              window.center()
+              return window
+          }
+          
+          func start() {
+              let installation: InstallationIdentity
+              let previous: Data?
+              do {
+                  installation = try InstallationIdentity()
+                  previous = try loadConfigurationData()
+              } catch {
+                  fail(Messages.unreadableSettings)
+              }
+          
+              // A fresh archive has no configuration attribute. A copied configured app
+              // can carry metadata, so the installation identity is still checked.
+              guard let previous = previous else {
+                  setup(installation: installation, replacing: nil)
+                  return
+              }
+          
+              let configuration: SavedConfiguration
+              do {
+                  configuration = try JSONDecoder().decode(SavedConfiguration.self, from: previous)
+              } catch {
+                  fail(Messages.unreadableSettings)
+              }
+          
+              guard configuration.installation == installation else {
+                  setup(installation: installation, replacing: previous)
+                  return
+              }
+              let envelope = configuration.envelope
+              let context = biometricContext(reason: "verify it's you")
+              guard let access = try? folderKeyAccess() else { fail(Messages.touchIDFailed) }
+              let window = verifyWindow(context: context)
+              NSApp.activate(ignoringOtherApps: true)
+              window.makeKeyAndOrderFront(nil)
+          
+              // Asked once the window is on screen, so Touch ID appears in it. Authorizing the key
+              // exchange first lets decryption reuse this authentication instead of asking again.
+              DispatchQueue.main.async {
+                  context.evaluateAccessControl(access, operation: .useKeyKeyExchange,
+                                                localizedReason: context.localizedReason) { _, evaluationError in
+                      DispatchQueue.global(qos: .userInitiated).async {
+                          do {
+                              if let evaluationError = evaluationError { throw evaluationError }
+                              let path = try decryptPath(envelope, context: context)
+                              DispatchQueue.main.async {
+                                  window.orderOut(nil)
+                                  openFolder(URL(fileURLWithPath: path, isDirectory: true))
+                              }
+                          } catch {
+                              let nsError = error as NSError
+                              let isLAError = nsError.domain == LAError.errorDomain
+                              let cancelled = isLAError && [LAError.Code.userCancel.rawValue, LAError.Code.appCancel.rawValue,
+                                                            LAError.Code.systemCancel.rawValue].contains(nsError.code)
+                              let notMatched = isLAError && nsError.code == LAError.Code.authenticationFailed.rawValue
+                              // Adding or removing a fingerprint invalidates the key.
+                              let fingerprintsChanged = configuration.fingerprintState.map {
+                                  $0 != context.evaluatedPolicyDomainState
+                              } ?? false
+                              DispatchQueue.main.async {
+                                  window.orderOut(nil)
+                                  if cancelled {
+                                      exit(0)
+                                  } else if fingerprintsChanged {
+                                      fail(Messages.fingerprintsChanged)
+                                  } else if notMatched {
+                                      exit(0)
+                                  } else {
+                                      fail(Messages.touchIDFailed)
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          
+          DispatchQueue.main.async { start() }
+          app.run()
+          SWIFT
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Private Folder</string>
+            <key>CFBundleDisplayName</key><string>Private Folder</string>
+            <key>CFBundleExecutable</key><string>FolderLock</string>
+            <key>CFBundleIdentifier</key><string>local.privatefolder.touchid</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleShortVersionString</key><string>1.0.0</string>
+            <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>LSUIElement</key><true/>
+            <key>NSDocumentsFolderUsageDescription</key><string>Private Folder needs access to your chosen folder in Documents to open it in Finder.</string>
+            <key>NSDesktopFolderUsageDescription</key><string>Private Folder needs access to your chosen folder on the Desktop to open it in Finder.</string>
+            <key>NSDownloadsFolderUsageDescription</key><string>Private Folder needs access to your chosen folder in Downloads to open it in Finder.</string>
+          </dict>
+          </plist>
+          PLIST
+          for ARCH in arm64 x86_64; do
+            xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" \
+              main.swift RecentItems.swift Messages.swift -o "FolderLock-$ARCH"
+          done
+          # The Recent Items switch must take effect where macOS allows it (macOS 26 and later)
+          # and report failure elsewhere, so the app asks the user instead.
+          xcrun swiftc -swift-version 5 RecentItems.swift RecentItemsCheck/main.swift -o recent-items-check
+          ORIGINAL="$(./recent-items-check documents)"
+          if ./recent-items-check set 0; then
+            test "$(./recent-items-check limits)" = '0 0 0'
+            test "$(./recent-items-check documents)" = 0
+            ./recent-items-check set "$ORIGINAL"
+          else
+            test "$(sw_vers -productVersion | cut -d. -f1)" -lt 26
+            test "$(./recent-items-check documents)" = "$ORIGINAL"
+          fi
+          # What someone else can see after setup must not name the app or hint at a folder.
+          xcrun swiftc -swift-version 5 Messages.swift MessagesCheck/main.swift -o messages-check
+          ./messages-check
+          lipo -create FolderLock-arm64 FolderLock-x86_64 -output "$APP/Contents/MacOS/FolderLock"
+          chmod 755 "$APP/Contents/MacOS/FolderLock"
+          mkdir -p "$APP/Contents/Resources"
+          cp LICENSE "$APP/Contents/Resources/LICENSE"
+          # Generate the native macOS icon from the existing project artwork.
+          ICON='assets/private-folder-icon.png'
+          mkdir -p AppIcon.iconset
+          for SIZE in 16 32 128 256 512; do
+            sips -z "$SIZE" "$SIZE" "$ICON" --out "AppIcon.iconset/icon_${SIZE}x${SIZE}.png" >/dev/null
+            DOUBLE=$((SIZE * 2))
+            sips -z "$DOUBLE" "$DOUBLE" "$ICON" --out "AppIcon.iconset/icon_${SIZE}x${SIZE}@2x.png" >/dev/null
+          done
+          iconutil -c icns AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+          test -s "$APP/Contents/Resources/AppIcon.icns"
+          plutil -lint "$APP/Contents/Info.plist"
+          codesign --force --sign - "$APP"
+          codesign --verify --strict "$APP"
+          # Verify a custom attribute on the signed bundle root does not break its seal.
+          ATTR="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Contents/Info.plist").configuration"
+          xattr -w "$ATTR" 'storage-smoke-test' "$APP"
+          test "$(xattr -p "$ATTR" "$APP")" = 'storage-smoke-test'
+          codesign --verify --strict "$APP"
+          xattr -d "$ATTR" "$APP"
+          if xattr -p "$ATTR" "$APP" >/dev/null 2>&1; then
+            echo 'Unexpected configuration attribute in distribution bundle' >&2
+            exit 1
+          fi
+          codesign --verify --strict "$APP"
+          lipo -info "$APP/Contents/MacOS/FolderLock"
+          # Ship the original permission-preserving archive; never re-zip an extracted app.
+          ZIP='Private-Folder-macOS.zip'
+          ditto -c -k --keepParent "$APP" "$ZIP"
+          # Verify the stored Unix mode itself, not just the build directory.
+          python3 - "$ZIP" "$APP/Contents/MacOS/FolderLock" <<'PY'
+          import stat
+          import sys
+          import zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              entry = archive.getinfo(sys.argv[2])
+              assert entry.create_system == 3, "Executable ZIP entry lacks Unix metadata"
+              assert stat.S_IMODE(entry.external_attr >> 16) == 0o755, "Incorrect archived executable mode"
+              assert archive.testzip() is None, "Corrupt distribution ZIP"
+          PY
+          # Extract as macOS does and verify both the original and a renamed copy.
+          VERIFY="$(mktemp -d)"
+          trap 'rm -rf "$VERIFY"' EXIT
+          ditto -x -k "$ZIP" "$VERIFY"
+          test "$(stat -f '%Lp' "$VERIFY/$APP/Contents/MacOS/FolderLock")" = 755
+          test -x "$VERIFY/$APP/Contents/MacOS/FolderLock"
+          codesign --verify --strict "$VERIFY/$APP"
+          ditto "$VERIFY/$APP" "$VERIFY/Private Folder-2.app"
+          test "$(stat -f '%Lp' "$VERIFY/Private Folder-2.app/Contents/MacOS/FolderLock")" = 755
+          test -x "$VERIFY/Private Folder-2.app/Contents/MacOS/FolderLock"
+          codesign --verify --strict "$VERIFY/Private Folder-2.app"
+          shasum -a 256 "$ZIP"
+      - name: Upload app
+        if: matrix.os == 'macos-15'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Private-Folder-macOS
+          path: Private-Folder-macOS.zip
+          if-no-files-found: error

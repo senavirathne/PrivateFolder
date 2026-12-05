@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="360" viewBox="0 0 680 360" role="img" aria-labelledby="title desc">
+  <title id="title">Finder keyboard shortcuts</title>
+  <desc id="desc">Press Command, Shift and Period to show or hide hidden folders. Press Command, Shift and G to go to a folder, then type its location, such as a hidden folder in Documents.</desc>
+  <defs>
+    <linearGradient id="folderBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#80D9FF"/><stop offset="1" stop-color="#2095ED"/>
+    </linearGradient>
+    <linearGradient id="touchBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5CC8FF"/><stop offset="1" stop-color="#1A7FE0"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0B2545" flood-opacity="0.16"/>
+    </filter>
+    
+  </defs>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
+    <rect x="1" y="1" width="678" height="358" rx="24" fill="#F4F8FC" stroke="#DCE6F2" stroke-width="2"/>
+    <text x="32" y="42" font-size="19" font-weight="700" fill="#1F2937" text-anchor="start">Show or hide hidden folders</text><rect x="32" y="64" width="118" height="80" rx="14" fill="#D3DDE8"/><rect x="32" y="60" width="118" height="80" rx="14" fill="#fff" stroke="#C5D2E0" stroke-width="1.5"/><text x="91" y="100" font-size="30" font-weight="500" fill="#1F2937" text-anchor="middle" font-family="-apple-system, 'Apple Symbols', 'Segoe UI Symbol', 'DejaVu Sans', sans-serif">⌘</text><text x="91" y="126" font-size="13" font-weight="500" fill="#6B7280" text-anchor="middle">Command</text><text x="171" y="110" font-size="24" font-weight="500" fill="#94A3B8" text-anchor="middle">+</text><rect x="192" y="64" width="118" height="80" rx="14" fill="#D3DDE8"/><rect x="192" y="60" width="118" height="80" rx="14" fill="#fff" stroke="#C5D2E0" stroke-width="1.5"/><text x="251" y="100" font-size="30" font-weight="500" fill="#1F2937" text-anchor="middle" font-family="-apple-system, 'Apple Symbols', 'Segoe UI Symbol', 'DejaVu Sans', sans-serif">⇧</text><text x="251" y="126" font-size="13" font-weight="500" fill="#6B7280" text-anchor="middle">Shift</text><text x="331" y="110" font-size="24" font-weight="500" fill="#94A3B8" text-anchor="middle">+</text><rect x="352" y="64" width="118" height="80" rx="14" fill="#D3DDE8"/><rect x="352" y="60" width="118" height="80" rx="14" fill="#fff" stroke="#C5D2E0" stroke-width="1.5"/><text x="411" y="100" font-size="30" font-weight="500" fill="#1F2937" text-anchor="middle" font-family="-apple-system, 'Apple Symbols', 'Segoe UI Symbol', 'DejaVu Sans', sans-serif">.</text><text x="411" y="126" font-size="13" font-weight="500" fill="#6B7280" text-anchor="middle">Period</text>
+    <g opacity="0.45"><g transform="translate(548 72.67) scale(0.5333)"><path d="M6 19 Q6 10 15 10 H44 L57 24 H105 Q114 24 114 33 V89 Q114 98 105 98 H15 Q6 98 6 89Z" fill="#3FA6EC"/><rect x="6" y="30" width="108" height="68" rx="9" fill="#82CFFB"/></g><rect x="552" y="138.0" width="56" height="10" rx="5.0" fill="#9AA8B8"/></g>
+    <path d="M32 160 H648" stroke="#DCE6F2" stroke-width="1.5"/>
+    <text x="32" y="196" font-size="19" font-weight="700" fill="#1F2937" text-anchor="start">Go straight to a folder</text><rect x="32" y="218" width="118" height="80" rx="14" fill="#D3DDE8"/><rect x="32" y="214" width="118" height="80" rx="14" fill="#fff" stroke="#C5D2E0" stroke-width="1.5"/><text x="91" y="254" font-size="30" font-weight="500" fill="#1F2937" text-anchor="middle" font-family="-apple-system, 'Apple Symbols', 'Segoe UI Symbol', 'DejaVu Sans', sans-serif">⌘</text><text x="91" y="280" font-size="13" font-weight="500" fill="#6B7280" text-anchor="middle">Command</text><text x="171" y="264" font-size="24" font-weight="500" fill="#94A3B8" text-anchor="middle">+</text><rect x="192" y="218" width="118" height="80" rx="14" fill="#D3DDE8"/><rect x="192" y="214" width="118" height="80" rx="14" fill="#fff" stroke="#C5D2E0" stroke-width="1.5"/><text x="251" y="254" font-size="30" font-weight="500" fill="#1F2937" text-anchor="middle" font-family="-apple-system, 'Apple Symbols', 'Segoe UI Symbol', 'DejaVu Sans', sans-serif">⇧</text><text x="251" y="280" font-size="13" font-weight="500" fill="#6B7280" text-anchor="middle">Shift</text><text x="331" y="264" font-size="24" font-weight="500" fill="#94A3B8" text-anchor="middle">+</text><rect x="352" y="218" width="118" height="80" rx="14" fill="#D3DDE8"/><rect x="352" y="214" width="118" height="80" rx="14" fill="#fff" stroke="#C5D2E0" stroke-width="1.5"/><text x="411" y="254" font-size="30" font-weight="500" fill="#1F2937" text-anchor="middle" font-family="-apple-system, 'Apple Symbols', 'Segoe UI Symbol', 'DejaVu Sans', sans-serif">G</text><text x="411" y="280" font-size="13" font-weight="500" fill="#6B7280" text-anchor="middle">Go to Folder</text>
+    <text x="32" y="332" font-size="15" font-weight="500" fill="#4B5563" text-anchor="start">Then type its location, for example:</text>
+    <rect x="300" y="309" width="200" height="34" rx="8" fill="#E6EDF5"/>
+    <text x="314" y="331" font-size="15" font-weight="500" fill="#1F2937" text-anchor="start" font-family="'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace">~/Documents/.</text>
+    <rect x="434" y="321.0" width="52" height="10" rx="5.0" fill="#B8C4D2"/>
+  </g>
+</svg>

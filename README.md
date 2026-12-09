@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/hero.svg" alt="Private Folder: your hidden folder, just a fingerprint away" width="100%" />
+  <img src="assets/hero.svg" alt="Private Folder: your hidden folder, just a fingerprint away. Under 300 KB, nothing in the background, free." width="100%" />
 </p>
 
-<h3 align="center">Less clutter. One touch. Straight to your files.</h3>
+<h3 align="center">One small app. One touch. Straight to your files.</h3>
 
 <p align="center">
-  Private Folder keeps a folder hidden on your Mac and opens it with your fingerprint.<br />
-  Keep your work out of sight, so kids and family are less likely to move, change or delete it by accident.
+  You don't need a vault to keep a folder out of sight.<br />
+  Private Folder keeps a folder hidden on your Mac, opens it with your fingerprint, then quits.
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <sub>Free · Version 1.0.0 · macOS 13 or later · Macs with Touch ID · <a href="https://github.com/senavirathne/PrivateFolder/releases/latest">All releases</a></sub>
+  <sub>Free · Under 300 KB · Version 1.0.0 · macOS 13 or later · Macs with Touch ID · <a href="https://github.com/senavirathne/PrivateFolder/releases/latest">All releases</a></sub>
 </p>
 
 ## How it works
@@ -23,7 +23,17 @@
   <img src="assets/how-it-works.svg" alt="Step 1: double-click Private Folder. Step 2: touch the Touch ID sensor. Step 3: your hidden folder opens in Finder." width="100%" />
 </p>
 
-No passwords to remember and no new app to learn. Your files open in Finder like any other folder. Close the window when you're done, and they're out of sight again.
+That's the whole app. No passwords to remember, no settings to manage and nothing new to learn. Your folder opens in Finder like any other, and Private Folder quits. Close the window when you're done, and your files are out of sight again.
+
+## Light and simple
+
+Private Folder does one job, so it stays small.
+
+- 🪶 **Under 300 KB.** Smaller than a typical phone photo, and under 1 MB on your Mac.
+- 👋 **Nothing in the background.** It opens your folder, then quits. No Dock icon, no menu bar icon, nothing added to your login items.
+- 🧰 **Uses what your Mac already has.** Touch ID, Finder and your Mac's built-in security hardware do the work. No drivers, extensions or helper apps to install.
+- ⏱️ **Two-minute setup.** Pick a folder, touch the sensor and you're done. There are no settings to tune afterwards.
+- 📖 **Small enough to read.** The whole app is under 500 lines of open-source Swift.
 
 ## Made for everyday life
 
@@ -51,7 +61,7 @@ No passwords to remember and no new app to learn. Your files open in Finder like
 
 ## A shortcut, not a safe
 
-Private Folder is a **fingerprint-protected shortcut** to a hidden folder. It keeps the folder out of sight and asks for Touch ID before opening it. It does **not** lock or encrypt the files inside: they stay in a normal folder, right where you put them.
+Private Folder is a **fingerprint-protected shortcut** to a hidden folder. It keeps the folder out of sight and asks for Touch ID before opening it. It does **not** lock or encrypt the files inside: they stay in a normal folder, right where you put them. That's also what keeps it light: there's no vault to unlock and nothing to keep running.
 
 | | Private Folder | Password vault apps |
 | --- | --- | --- |
@@ -59,6 +69,7 @@ Private Folder is a **fingerprint-protected shortcut** to a hidden folder. It ke
 | Where your files live | In a normal folder you choose | Inside the vault |
 | Files encrypted | No | Usually |
 | How you use your files | Directly in Finder | Through the vault app |
+| Runs in the background | No. It quits once your folder opens | Often, while your files are unlocked |
 | If you delete the app | Your files stay where they are | Depends on the app |
 
 > [!IMPORTANT]
@@ -201,6 +212,13 @@ Yes. It's free and open source, with no account, subscription or ads.
 </details>
 
 <details>
+<summary><b>Does it slow down my Mac?</b></summary>
+
+No. Private Folder runs only while it asks for Touch ID and opens your folder, then quits. Nothing stays running in the background, and it doesn't add itself to your login items.
+
+</details>
+
+<details>
 <summary><b>Does it lock or encrypt my files?</b></summary>
 
 No. Private Folder hides your folder and asks for Touch ID before it opens it. The files inside are ordinary files. If you need real protection, give each person their own user account on the Mac, or keep the files in an encrypted disk image.
@@ -329,7 +347,7 @@ Still stuck? [Ask a question or report a problem](https://github.com/senavirathn
   <a href="https://github.com/senavirathne/PrivateFolder/releases/download/v1.0.0/Private-Folder-macOS.zip"><img src="assets/download-button.svg" alt="Download Private Folder for Mac" width="300" /></a>
 </p>
 <p align="center">
-  Free for everyone. If Private Folder helps you, give it a ⭐ on GitHub<br />and share it with a friend who shares their Mac.
+  Free, under 300 KB and set up in two minutes.<br />If Private Folder helps you, give it a ⭐ on GitHub and share it with a friend who shares their Mac.
 </p>
 
 ---

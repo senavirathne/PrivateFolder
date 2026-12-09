@@ -9,60 +9,79 @@ fn main() {
 }
 
 #[cfg(windows)]
+struct Report {
+    text: String,
+    path: Option<std::path::PathBuf>,
+}
+
+#[cfg(windows)]
+impl Report {
+    fn line(&mut self, text: String) {
+        println!("{text}");
+        self.text.push_str(&text);
+        self.text.push('\n');
+    }
+
+    fn save(&self) -> bool {
+        self.path.as_ref().is_some_and(|path| std::fs::write(path, &self.text).is_ok())
+    }
+}
+
+#[cfg(windows)]
 fn main() {
     use private_folder::envelope::KeyWrapping;
+    use private_folder::flow::{HardwareKeys, Verification};
     use private_folder::platform::account::{current_user_sid, sid_string};
     use private_folder::platform::folders::{RECENT_ITEMS_SETTINGS, read_setting};
     use private_folder::platform::keys::TpmKeys;
-    use private_folder::platform::reader::{self, Touch};
-    use std::fmt::Write as _;
+    use private_folder::platform::{reader, verify_window};
     use std::io::{BufRead, Write as _};
 
-    let mut report = String::new();
-    let mut line = |text: String| {
-        println!("{text}");
-        report.push_str(&text);
-        report.push('\n');
-    };
+    let path = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|folder| folder.join("Private Folder Check report.txt")));
+    let mut report = Report { text: String::new(), path };
     let code = |error: &windows::core::Error| format!("0x{:08X} {}", error.code().0 as u32, error.message().trim());
 
-    line("Private Folder device check".into());
-    line(format!("Windows: {}", windows_version()));
-    line(format!("App architecture: {}", std::env::consts::ARCH));
-    line(format!(
+    report.line("Private Folder device check".into());
+    report.line(format!("Windows: {}", windows_version()));
+    report.line(format!("App architecture: {}", std::env::consts::ARCH));
+    report.line(format!(
         "Enhanced Sign-in Security (bioiso.exe running): {}",
         if reader::enhanced_sign_in_security_running() { "yes" } else { "no" }
     ));
 
     let sid = current_user_sid();
     match &sid {
-        Ok(sid) => line(format!("User: {}", sid_string(sid).unwrap_or_else(|error| error.to_string()))),
-        Err(error) => line(format!("User: can't read ({error})")),
+        Ok(sid) => report.line(format!("User: {}", sid_string(sid).unwrap_or_else(|error| error.to_string()))),
+        Err(error) => report.line(format!("User: can't read ({error})")),
     }
 
     let units = reader::units();
     match &units {
-        Ok(units) if units.is_empty() => line("Fingerprint readers apps can use: none".into()),
+        Ok(units) if units.is_empty() => report.line("Fingerprint readers apps can use: none".into()),
         Ok(units) => {
-            line(format!("Fingerprint readers apps can use: {}", units.len()));
+            report.line(format!("Fingerprint readers apps can use: {}", units.len()));
             for unit in units {
-                line(format!("  - {} ({} {}), unit {}, sensor {}", unit.description, unit.manufacturer, unit.model, unit.id, unit.sensor));
+                report.line(format!(
+                    "  - {} ({} {}), unit {}, sensor {}",
+                    unit.description, unit.manufacturer, unit.model, unit.id, unit.sensor
+                ));
             }
         }
-        Err(error) => line(format!("Fingerprint readers apps can use: error {}", code(error))),
+        Err(error) => report.line(format!("Fingerprint readers apps can use: error {}", code(error))),
     }
 
     if let (Ok(sid), Ok(units)) = (&sid, &units) {
         match reader::enrolled(sid, units) {
-            Ok(fingers) if fingers.is_empty() => line("Your enrolled fingers: none".into()),
+            Ok(fingers) if fingers.is_empty() => report.line("Your enrolled fingers: none".into()),
             Ok(fingers) => {
-                let mut list = String::new();
+                report.line(format!("Your enrolled fingers: {}", fingers.len()));
                 for finger in &fingers {
-                    let _ = write!(list, " slot {} on {};", finger.finger, finger.sensor);
+                    report.line(format!("  - slot {} on {}", finger.finger, finger.sensor));
                 }
-                line(format!("Your enrolled fingers: {}{list}", fingers.len()));
             }
-            Err(error) => line(format!("Your enrolled fingers: error {}", code(&error))),
+            Err(error) => report.line(format!("Your enrolled fingers: error {}", code(&error))),
         }
     }
 
@@ -73,57 +92,49 @@ fn main() {
                 .wrap(&data_key)
                 .and_then(|wrapped| key.unwrap(&wrapped))
                 .map(|unwrapped| unwrapped == data_key);
-            line(match outcome {
+            report.line(match outcome {
                 Ok(true) => "TPM key: created, wrapped and unwrapped a test key".into(),
                 Ok(false) => "TPM key: unwrapped a different key".into(),
                 Err(error) => format!("TPM key: created, but wrapping failed ({error:?})"),
             });
             drop(key);
-            use private_folder::flow::HardwareKeys;
             TpmKeys.delete(&name);
         }
-        Err(error) => line(format!("TPM key: can't create ({error:?})")),
+        Err(error) => report.line(format!("TPM key: can't create ({error:?})")),
     }
 
     for (key, value) in RECENT_ITEMS_SETTINGS {
         let name = unsafe { value.to_string() }.unwrap_or_default();
         let current = read_setting(key, value).map_or("not set".into(), |data| data.to_string());
-        line(format!("Recent Items setting {name}: {current}"));
+        report.line(format!("Recent Items setting {name}: {current}"));
     }
 
+    // Saved now too, in case the touch test can't finish.
+    report.save();
     if let (Ok(sid), Ok(units)) = (&sid, &units) {
         if !units.is_empty() {
             println!();
-            println!("Touch the fingerprint reader now to test a fingerprint-only check.");
-            // WinBio gives touches only to the app in front; for a console app, its window.
-            unsafe {
-                let console = windows::Win32::System::Console::GetConsoleWindow();
-                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(console);
-            }
-            match reader::open_session() {
-                Ok(session) => {
-                    let touch = reader::identify(session.0, sid);
-                    line(match touch {
-                        Touch::Matched { unit, finger } => format!("Touch test: matched your finger (slot {finger}, unit {unit})"),
-                        Touch::NotMatched => "Touch test: no match (not your enrolled finger)".into(),
-                        Touch::Unreadable => "Touch test: the reader couldn't read the finger".into(),
-                        Touch::Cancelled => "Touch test: cancelled".into(),
-                        Touch::Failed(result) => format!("Touch test: error 0x{:08X} {}", result.0 as u32, result.message().trim()),
-                    });
+            println!("Touch test: a \"Verify it's you\" window opens. Touch the fingerprint reader.");
+            println!("If nothing happens, click the window first. Cancel skips the test.");
+            let (result, failure) = verify_window::verify_reporting(sid, units);
+            report.line(match result {
+                Verification::Matched(finger) => {
+                    format!("Touch test: matched your finger (slot {} on {})", finger.finger, finger.sensor)
                 }
-                Err(error) => line(format!("Touch test: can't open the reader ({})", code(&error))),
-            }
+                Verification::NotMatched => "Touch test: three touches didn't match your enrolled fingers".into(),
+                Verification::Cancelled => "Touch test: cancelled".into(),
+                Verification::Failed => match failure {
+                    Some(failure) => format!("Touch test: error 0x{:08X} {}", failure.0 as u32, failure.message().trim()),
+                    None => "Touch test: failed".into(),
+                },
+            });
         }
     }
 
-    let saved = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|folder| folder.join("Private Folder Check report.txt")))
-        .and_then(|path| std::fs::write(&path, &report).ok().map(|()| path));
     println!();
-    match saved {
-        Some(path) => println!("Saved this report to {}", path.display()),
-        None => println!("Couldn't save the report; copy the text above instead."),
+    match (report.save(), &report.path) {
+        (true, Some(path)) => println!("Saved this report to {}", path.display()),
+        _ => println!("Couldn't save the report; copy the text above instead."),
     }
     print!("Press Enter to close.");
     let _ = std::io::stdout().flush();

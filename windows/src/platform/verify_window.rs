@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DESTROY, WM_NCCREATE, WM_PAINT, WM_SETFONT, WNDCLASSEXW, WS_CHILD, WS_EX_CONTROLPARENT, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
-use windows::core::w;
+use windows::core::{HRESULT, w};
 
 /// Touches that don't match before the window closes, like Touch ID's tries.
 const ATTEMPTS: u32 = 3;
@@ -49,6 +49,8 @@ struct State {
     session: u32,
     units: Vec<Unit>,
     result: Option<Verification>,
+    /// The reader's error code when the result is `Failed`, for the device check.
+    failure: Option<HRESULT>,
     status: Option<&'static str>,
     dpi: u32,
     title_font: HFONT,
@@ -64,6 +66,7 @@ impl State {
             session,
             units,
             result: None,
+            failure: None,
             status: None,
             dpi,
             title_font: font("Segoe UI", 12, FW_BOLD.0, dpi),
@@ -84,20 +87,31 @@ impl Drop for State {
 
 /// Shows the window until this user's finger matches or the user gives up.
 pub fn verify(sid: &[u8], units: &[Unit]) -> Verification {
-    let Ok(session) = reader::open_session() else {
-        return Verification::Failed;
+    verify_reporting(sid, units).0
+}
+
+/// Like `verify`, and also returns the reader's error code when it fails.
+pub fn verify_reporting(sid: &[u8], units: &[Unit]) -> (Verification, Option<HRESULT>) {
+    let session = match reader::open_session() {
+        Ok(session) => session,
+        Err(error) => return (Verification::Failed, Some(error.code())),
     };
     let state = Box::into_raw(Box::new(State::new(session.0, units.to_vec())));
-    let Ok(window) = (unsafe { create_window(state) }) else {
-        drop(unsafe { Box::from_raw(state) });
-        return Verification::Failed;
+    let window = match unsafe { create_window(state) } {
+        Ok(window) => window,
+        Err(error) => {
+            drop(unsafe { Box::from_raw(state) });
+            return (Verification::Failed, Some(error.code()));
+        }
     };
     let worker = {
         let (session, sid, window) = (session.0, sid.to_vec(), window.0 as isize);
         std::thread::spawn(move || wait_for_touches(session, &sid, HWND(window as *mut c_void)))
     };
     unsafe { run_until_closed(window) };
-    let result = unsafe { Box::from_raw(state) }.result.take().unwrap_or(Verification::Cancelled);
+    let mut state = unsafe { Box::from_raw(state) };
+    let result = (state.result.take().unwrap_or(Verification::Cancelled), state.failure);
+    drop(state);
     // A worker still waiting for a touch is cancelled; give it a moment to return.
     if !worker.is_finished() {
         let _ = unsafe { WinBioCancel(session.0) };
@@ -127,7 +141,7 @@ fn wait_for_touches(session: u32, sid: &[u8], window: HWND) {
             }
             Touch::Unreadable => (TRY, 0),
             Touch::Cancelled => (CANCELLED, 0),
-            Touch::Failed(_) => (FAILED, 0),
+            Touch::Failed(code) => (FAILED, code.0 as isize),
         };
         let _ = unsafe { PostMessageW(Some(window), TOUCH, WPARAM(kind), LPARAM(payload)) };
         if kind != TRY {
@@ -247,7 +261,10 @@ unsafe fn on_touch(window: HWND, state: &mut State, kind: usize, payload: isize)
         }
         NOT_MATCHED => unsafe { finish(window, state, Verification::NotMatched) },
         CANCELLED => unsafe { finish(window, state, Verification::Cancelled) },
-        _ => unsafe { finish(window, state, Verification::Failed) },
+        _ => {
+            state.failure = Some(HRESULT(payload as i32));
+            unsafe { finish(window, state, Verification::Failed) };
+        }
     }
 }
 
